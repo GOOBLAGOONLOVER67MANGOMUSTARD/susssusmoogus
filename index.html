@@ -1,1 +1,590 @@
-Hello
+<!doctype html>
+<html class="h-full">
+ <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Among Us</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.263.0/dist/umd/lucide.min.js"></script>
+  <script src="/_sdk/element_sdk.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Russo+One&amp;display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Russo One', sans-serif; }
+    @keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-8px)} }
+    @keyframes killFlash { 0%{opacity:1} 100%{opacity:0} }
+    .float { animation: float 2s ease-in-out infinite; }
+    .kill-flash { animation: killFlash 0.5s forwards; }
+    @keyframes slideIn { from{transform:translateX(100%;opacity:0} to{transform:translateX(0);opacity:1} }
+    .slide-in { animation: slideIn 0.3s ease-out; }
+  </style>
+  <style>body { box-sizing: border-box; }</style>
+  <script src="/_sdk/data_sdk.js" type="text/javascript"></script>
+ </head>
+ <body class="h-full">
+  <div id="app" class="h-full w-full overflow-auto bg-gray-950 text-white flex flex-col items-center justify-center p-4">
+   <!-- Start Screen -->
+   <div id="start-screen" class="flex flex-col items-center gap-6 text-center">
+    <div class="text-6xl mb-2">
+     🚀
+    </div>
+    <h1 id="title" class="text-4xl md:text-5xl text-red-500 tracking-wider">AMONG US</h1>
+    <p class="text-gray-400 text-sm max-w-sm">You have a 65% chance of being the Impostor. Eliminate crewmates or get voted out!</p><button id="start-btn" class="bg-red-600 hover:bg-red-700 px-8 py-3 rounded-lg text-xl tracking-wide transition-all hover:scale-105">START GAME</button>
+   </div><!-- Game Screen -->
+   <div id="game-screen" class="hidden flex flex-col items-center gap-4 w-full max-w-4xl h-full">
+    <div id="role-banner" class="text-center py-3 px-6 rounded-lg text-2xl font-bold mb-2"></div>
+    <div id="status-bar" class="flex justify-between w-full text-sm text-gray-400 px-2">
+     <span id="alive-count"></span> <span id="round-count"></span>
+    </div>
+    <div class="flex gap-4 w-full flex-1 min-h-0"><!-- Left: Players Grid -->
+     <div class="flex flex-col gap-3 flex-1">
+      <div id="crew-grid" class="grid grid-cols-4 sm:grid-cols-5 gap-2 w-full"></div>
+      <div id="action-panel" class="mt-2 flex flex-col items-center gap-2 w-full"></div>
+     </div><!-- Right: Chat & Investigation -->
+     <div id="investigation-panel" class="hidden flex flex-col gap-3 flex-1 min-w-0 max-w-sm">
+      <div class="text-sm font-bold text-yellow-400">
+       🔍 INVESTIGATION
+      </div>
+      <div id="clue-box" class="bg-gray-900/80 border border-gray-700 rounded p-2 text-xs text-gray-300 max-h-32 overflow-y-auto"></div>
+      <div class="text-sm font-bold text-blue-400">
+       💬 CHAT
+      </div>
+      <div id="chat-box" class="bg-gray-900/80 border border-gray-700 rounded p-2 text-xs space-y-1 flex-1 overflow-y-auto min-h-0"></div>
+      <div class="flex gap-2"><input id="chat-input" type="text" placeholder="Ask a question..." class="flex-1 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-white placeholder-gray-600"> <button id="send-chat" class="bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded text-xs">Send</button>
+      </div>
+     </div>
+    </div>
+    <div id="log" class="w-full max-h-20 overflow-y-auto text-xs text-gray-500 space-y-1 px-2"></div>
+   </div><!-- Game Over Screen -->
+   <div id="end-screen" class="hidden flex flex-col items-center gap-5 text-center">
+    <div id="end-icon" class="text-6xl"></div>
+    <h2 id="end-title" class="text-3xl"></h2>
+    <p id="end-msg" class="text-gray-400 max-w-sm"></p><button id="restart-btn" class="bg-red-600 hover:bg-red-700 px-8 py-3 rounded-lg text-xl tracking-wide transition-all hover:scale-105">PLAY AGAIN</button>
+   </div>
+  </div>
+  <script>
+const COLORS = ['#ff4444','#2196f3','#4caf50','#ffeb3b','#ff9800','#9c27b0','#00bcd4','#e91e63','#8bc34a','#795548'];
+const NAMES = ['Red','Blue','Green','Yellow','Orange','Purple','Cyan','Pink','Lime','Brown'];
+const LOCATIONS = ['Cafeteria','Reactor','Storage','Shields','Comms','Upper Engine','Lower Engine','Medbay','Security','Vent Room'];
+const PLAYER_IDX = 0;
+
+let players, isImpostor, round, gamePhase, lastKillLocation, alibiData, chatMessages, botImpostorIdx, killTime;
+
+const defaultConfig = {
+  game_title: 'AMONG US',
+  background_color: '#030712',
+  accent_color: '#dc2626',
+  text_color: '#ffffff',
+  surface_color: '#1f2937',
+  secondary_color: '#6b7280',
+  font_family: 'Russo One',
+  font_size: 16
+};
+
+window.elementSdk.init({
+  defaultConfig,
+  onConfigChange: async (config) => {
+    const app = document.getElementById('app');
+    app.style.backgroundColor = config.background_color || defaultConfig.background_color;
+    app.style.color = config.text_color || defaultConfig.text_color;
+    document.getElementById('title').textContent = config.game_title || defaultConfig.game_title;
+    const font = config.font_family || defaultConfig.font_family;
+    document.body.style.fontFamily = `${font}, sans-serif`;
+    document.querySelectorAll('.accent-btn').forEach(b => {
+      b.style.backgroundColor = config.accent_color || defaultConfig.accent_color;
+    });
+  },
+  mapToCapabilities: (config) => ({
+    recolorables: [
+      { get: () => config.background_color || defaultConfig.background_color, set: v => { config.background_color = v; window.elementSdk.setConfig({background_color:v}); }},
+      { get: () => config.surface_color || defaultConfig.surface_color, set: v => { config.surface_color = v; window.elementSdk.setConfig({surface_color:v}); }},
+      { get: () => config.text_color || defaultConfig.text_color, set: v => { config.text_color = v; window.elementSdk.setConfig({text_color:v}); }},
+      { get: () => config.accent_color || defaultConfig.accent_color, set: v => { config.accent_color = v; window.elementSdk.setConfig({accent_color:v}); }},
+      { get: () => config.secondary_color || defaultConfig.secondary_color, set: v => { config.secondary_color = v; window.elementSdk.setConfig({secondary_color:v}); }},
+    ],
+    borderables: [],
+    fontEditable: { get: () => config.font_family || defaultConfig.font_family, set: v => { config.font_family = v; window.elementSdk.setConfig({font_family:v}); }},
+    fontSizeable: { get: () => config.font_size || defaultConfig.font_size, set: v => { config.font_size = v; window.elementSdk.setConfig({font_size:v}); }}
+  }),
+  mapToEditPanelValues: (config) => new Map([
+    ["game_title", config.game_title || defaultConfig.game_title]
+  ])
+});
+
+function crewmateSVG(color, dead=false) {
+  const opacity = dead ? '0.3' : '1';
+  return `<svg viewBox="0 0 40 50" width="48" height="56" style="opacity:${opacity}">
+    <ellipse cx="20" cy="18" rx="12" ry="14" fill="${color}"/>
+    <rect x="8" y="18" width="24" height="20" rx="6" fill="${color}"/>
+    <rect x="6" y="34" width="10" height="10" rx="4" fill="${color}"/>
+    <rect x="24" y="34" width="10" height="10" rx="4" fill="${color}"/>
+    <rect x="22" y="10" width="12" height="10" rx="4" fill="#a8d8ea" opacity="0.9"/>
+    ${dead ? '<line x1="10" y1="10" x2="30" y2="40" stroke="#ff0000" stroke-width="3"/>' : ''}
+  </svg>`;
+}
+
+function initGame() {
+  players = NAMES.map((name, i) => ({ name, color: COLORS[i], alive: true, idx: i, location: LOCATIONS[Math.floor(Math.random() * LOCATIONS.length)], isImpostorRole: false }));
+  isImpostor = Math.random() < 0.65;
+  
+  // If player is not impostor, assign impostor role to a random bot
+  if (!isImpostor) {
+    botImpostorIdx = Math.floor(Math.random() * 9) + 1; // Pick bot 1-9 (not player at idx 0)
+    players[botImpostorIdx].isImpostorRole = true;
+  }
+  
+  round = 1;
+  gamePhase = 'action';
+  lastKillLocation = null;
+  killTime = null;
+  alibiData = {};
+  chatMessages = [];
+  show('game-screen');
+  hide('start-screen');
+  hide('end-screen');
+  hide('investigation-panel');
+  log(`Round ${round} begins. You are the ${isImpostor ? '🔪 IMPOSTOR' : '👷 CREWMATE'}!`);
+  renderGame();
+}
+
+function renderGame() {
+  const banner = document.getElementById('role-banner');
+  banner.textContent = isImpostor ? '🔪 YOU ARE THE IMPOSTOR' : '👷 YOU ARE A CREWMATE';
+  banner.className = `text-center py-3 px-6 rounded-lg text-lg md:text-2xl font-bold mb-2 ${isImpostor ? 'bg-red-900/60 text-red-300' : 'bg-blue-900/60 text-blue-300'}`;
+
+  const alive = players.filter(p => p.alive);
+  document.getElementById('alive-count').textContent = `Alive: ${alive.length}/10`;
+  document.getElementById('round-count').textContent = `Round: ${round}`;
+
+  const grid = document.getElementById('crew-grid');
+  grid.innerHTML = players.map(p => `
+    <div class="flex flex-col items-center gap-1 p-2 rounded-lg ${p.alive ? 'bg-gray-800/50' : 'bg-gray-900/30'} ${p.idx===PLAYER_IDX ? 'ring-2 ring-yellow-400' : ''}" data-idx="${p.idx}">
+      ${crewmateSVG(p.color, !p.alive)}
+      <span class="text-xs ${p.alive?'text-gray-300':'text-gray-600 line-through'}">${p.name}${p.idx===PLAYER_IDX?' (You)':''}</span>
+    </div>
+  `).join('');
+
+  renderActions();
+}
+
+function renderActions() {
+  const panel = document.getElementById('action-panel');
+  const alive = players.filter(p => p.alive && p.idx !== PLAYER_IDX);
+
+  if (!players[PLAYER_IDX].alive) {
+    panel.innerHTML = `<p class="text-gray-500">You are dead. Watching...</p><button class="accent-btn bg-red-600 hover:bg-red-700 px-6 py-2 rounded-lg transition-all" onclick="botRound()">Next Round</button>`;
+    return;
+  }
+
+  if (isImpostor && gamePhase === 'action') {
+    panel.innerHTML = `
+      <p class="text-red-400 text-sm">Choose a crewmate to eliminate:</p>
+      <div class="flex flex-wrap gap-2 justify-center">
+        ${alive.map(p => `<button class="bg-gray-800 hover:bg-red-900 border border-gray-700 hover:border-red-500 px-3 py-1 rounded text-sm transition-all" onclick="killPlayer(${p.idx})">${p.name}</button>`).join('')}
+      </div>
+      <button class="text-gray-500 text-xs underline mt-2" onclick="skipKill()">Skip (risky)</button>
+    `;
+  } else if (!isImpostor && gamePhase === 'action') {
+    panel.innerHTML = `<button class="accent-btn bg-blue-600 hover:bg-blue-700 px-6 py-2 rounded-lg transition-all" onclick="doTask()">Complete Task</button>`;
+  } else if (gamePhase === 'vote') {
+    const voteable = players.filter(p => p.alive);
+    panel.innerHTML = `
+      <p class="text-yellow-400 text-sm">🗳️ Emergency Meeting! Vote to eject someone:</p>
+      <div class="flex flex-wrap gap-2 justify-center">
+        ${voteable.map(p => `<button class="bg-gray-800 hover:bg-yellow-900 border border-gray-700 hover:border-yellow-500 px-3 py-1 rounded text-sm transition-all" onclick="vote(${p.idx})">${p.name}${p.idx===PLAYER_IDX?' (You)':''}</button>`).join('')}
+      </div>
+      <button class="text-gray-500 text-xs underline mt-1" onclick="vote(-1)">Skip Vote</button>
+    `;
+  }
+}
+
+function killPlayer(idx) {
+  const victim = players[idx];
+  victim.alive = false;
+  lastKillLocation = victim.location;
+  killTime = Math.floor(Math.random() * 4) + 1; // Kill was 1-4 time units ago
+  log(`🔪 You eliminated ${victim.name}!`);
+  log(`📍 Body found at: ${lastKillLocation}`);
+  gamePhase = 'vote';
+  alibiData = {};
+  chatMessages = [];
+  if (checkWin()) return;
+  // 40% chance meeting called after kill
+  if (Math.random() < 0.4) {
+    log(`⚠️ Body reported! Emergency meeting called.`);
+    show('investigation-panel');
+    renderClues();
+    renderGame();
+  } else {
+    log(`No one noticed... proceeding.`);
+    setTimeout(botRound, 2000);
+  }
+}
+
+function skipKill() {
+  log(`You skipped your kill.`);
+  gamePhase = 'vote';
+  alibiData = {};
+  chatMessages = [];
+  setTimeout(botRound, 1500);
+}
+
+function doTask() {
+  log(`✅ You completed a task.`);
+  // Update your location periodically as crewmate
+  players[PLAYER_IDX].location = LOCATIONS[Math.floor(Math.random() * LOCATIONS.length)];
+  setTimeout(botRound, 1500);
+}
+
+function botRound() {
+  // Randomly move bots to new locations
+  players.forEach(p => {
+    if (p.alive) p.location = LOCATIONS[Math.floor(Math.random() * LOCATIONS.length)];
+  });
+
+  // Bot impostor kills if player is crewmate
+  if (!isImpostor) {
+    const aliveCrew = players.filter(p => p.alive && p.idx !== PLAYER_IDX);
+    if (aliveCrew.length > 1) {
+      const victim = aliveCrew[Math.floor(Math.random() * aliveCrew.length)];
+      // 50% chance bot kills someone
+      if (Math.random() < 0.5) {
+        victim.alive = false;
+        lastKillLocation = victim.location;
+        killTime = Math.floor(Math.random() * 4) + 1;
+        log(`💀 ${victim.name} was found dead at ${lastKillLocation}!`);
+        alibiData = {};
+        chatMessages = [];
+        if (checkWin()) return;
+        // 50% chance meeting called
+        if (Math.random() < 0.5) {
+          gamePhase = 'vote';
+          show('investigation-panel');
+          renderClues();
+          renderGame();
+          return;
+        }
+      }
+    }
+    // 15% chance they kill player
+    if (Math.random() < 0.15 && players[PLAYER_IDX].alive) {
+      players[PLAYER_IDX].alive = false;
+      lastKillLocation = players[PLAYER_IDX].location;
+      killTime = Math.floor(Math.random() * 4) + 1;
+      log(`💀 You were eliminated at ${lastKillLocation}!`);
+      if (checkWin()) return;
+      gamePhase = 'vote';
+      renderGame();
+      return;
+    }
+  }
+
+  // Meeting phase (40% chance)
+  if (Math.random() < 0.4) {
+    gamePhase = 'vote';
+    log(`🗳️ Emergency meeting called!`);
+    show('investigation-panel');
+    renderClues();
+    renderGame();
+  } else {
+    round++;
+    gamePhase = 'action';
+    log(`--- Round ${round} ---`);
+    hide('investigation-panel');
+    renderGame();
+  }
+}
+
+function vote(idx) {
+  if (idx === -1) {
+    log(`No one was ejected. (Skipped)`);
+  } else {
+    // Bots vote: if player is impostor, 35% chance they target you
+    let ejected = idx;
+    if (isImpostor && Math.random() < 0.35 && idx !== PLAYER_IDX) {
+      ejected = PLAYER_IDX;
+      log(`The crew voted... You were ejected!`);
+    } else {
+      log(`${players[ejected].name} was ejected.`);
+    }
+    players[ejected].alive = false;
+    if (checkWin()) return;
+  }
+  round++;
+  gamePhase = 'action';
+  log(`--- Round ${round} ---`);
+  hide('investigation-panel');
+  renderGame();
+}
+
+function renderClues() {
+  const clueBox = document.getElementById('clue-box');
+  let clues = [];
+  
+  if (lastKillLocation) {
+    clues.push(`📍 <strong>BODY LOCATION:</strong> ${lastKillLocation}`);
+    clues.push(`⏱️ <strong>KILL TIME:</strong> ~${killTime} minutes ago`);
+  }
+  
+  // Get all alive players and their current locations
+  const alive = players.filter(p => p.alive);
+  clues.push(`<br><strong>ALIBIS NEEDED:</strong>`);
+  alive.forEach(p => {
+    if (p.idx !== PLAYER_IDX) {
+      clues.push(`• ${p.name}: Was at ${p.location}`);
+    }
+  });
+  
+  clueBox.innerHTML = clues.map(c => `<div>${c}</div>`).join('');
+}
+
+function getBotResponse(bot, question) {
+  const botIsImpostor = bot.isImpostorRole;
+  const qLower = question.toLowerCase();
+  const alive = players.filter(p => p.alive && p.idx !== PLAYER_IDX);
+  const otherBots = alive.filter(p => p.idx !== bot.idx);
+  
+  // Build bot personality/consistency
+  if (!bot.alibi) bot.alibi = bot.location;
+  if (!bot.sawOther) bot.sawOther = otherBots[Math.floor(Math.random() * otherBots.length)]?.name || 'nobody';
+  if (!bot.suspiciousAbout) bot.suspiciousAbout = otherBots[Math.floor(Math.random() * otherBots.length)]?.name || null;
+  
+  // Track what bot has claimed
+  if (!alibiData[bot.name]) alibiData[bot.name] = { claimed: bot.alibi, suspicious: [] };
+  
+  // Impostor inconsistency: 40% chance they change their story slightly
+  let claimedLocation = alibiData[bot.name].claimed;
+  if (botIsImpostor && Math.random() < 0.2) {
+    const newLoc = LOCATIONS[Math.floor(Math.random() * LOCATIONS.length)];
+    if (newLoc !== claimedLocation) {
+      claimedLocation = newLoc;
+      alibiData[bot.name].claimed = newLoc;
+    }
+  }
+  
+  // Question: "Where were you?"
+  if (qLower.includes('where') && qLower.includes('were')) {
+    if (botIsImpostor && Math.random() < 0.45) {
+      // Impostor lies or deflects
+      const lie = LOCATIONS.filter(l => l !== lastKillLocation)[Math.floor(Math.random() * (LOCATIONS.length - 1))];
+      return `I was at ${lie}. Nowhere near ${lastKillLocation}, if that's what you're thinking.`;
+    } else {
+      return `I was at ${claimedLocation} when it happened. I'm pretty sure about that.`;
+    }
+  }
+  
+  // Question: "Who did you see?"
+  if ((qLower.includes('see') || qLower.includes('saw')) && qLower.includes('who')) {
+    if (botIsImpostor && Math.random() < 0.35) {
+      // Deflect or throw suspicion
+      const scapegoat = otherBots[Math.floor(Math.random() * otherBots.length)];
+      if (scapegoat) {
+        alibiData[bot.name].suspicious.push(scapegoat.name);
+        return `I saw ${scapegoat.name} near ${lastKillLocation} actually. Seemed kinda sus to me...`;
+      }
+    }
+    return `I didn't see many people. Everyone spreads out doing tasks. I saw ${bot.sawOther} for a bit though.`;
+  }
+  
+  // Question about specific person
+  const personMatch = qLower.match(/\b([a-z]+)\b.*(?:suspect|where|see|who|did)/i);
+  if (personMatch) {
+    const suspectName = personMatch[1];
+    const suspectedBot = alive.find(p => p.name.toLowerCase().includes(suspectName));
+    if (suspectedBot) {
+      if (botIsImpostor) {
+        if (Math.random() < 0.3) return `Yeah, ${suspectedBot.name} is kinda sus. Moving around a lot.`;
+        return `I mean, they could be, but I didn't see them do anything wrong.`;
+      } else {
+        return `${suspectedBot.name}? Nah, I saw them working. They seemed fine to me.`;
+      }
+    }
+  }
+  
+  // Question about the kill/time
+  if ((qLower.includes('when') || qLower.includes('time') || qLower.includes('how long')) && qLower.includes('kill')) {
+    if (botIsImpostor && Math.random() < 0.3) {
+      return `Must've been ~${killTime + Math.floor(Math.random() * 2) - 1} minutes ago? I wasn't tracking time exactly.`;
+    }
+    return `I think it was around ${killTime} minutes ago? But I'm not 100% sure.`;
+  }
+  
+  // Direct accusation
+  if (qLower.includes('did you') && (qLower.includes('kill') || qLower.includes('impostor'))) {
+    if (botIsImpostor) {
+      if (Math.random() < 0.25) return `Okay, yes, I did it! No point hiding anymore. 🔪`;
+      return `Me? No way! Why would I kill anyone? That's crazy!`;
+    }
+    return `What?! Absolutely not! I was nowhere near there!`;
+  }
+  
+  // "Is X the impostor?"
+  if (qLower.includes('is') && qLower.includes('impostor')) {
+    const match = qLower.match(/is\s+(\w+)\s+the\s+impostor/);
+    if (match) {
+      const target = match[1];
+      const targetBot = alive.find(p => p.name.toLowerCase().includes(target));
+      if (targetBot) {
+        if (botIsImpostor) {
+          // Impostor throws suspicion or defends allies
+          if (targetBot.isImpostorRole) {
+            return `No way, ${targetBot.name} is cool. They're clearly innocent.`;
+          } else {
+            return `Actually yeah, ${targetBot.name} has been acting weird. I'd vote them out.`;
+          }
+        } else {
+          return `I don't think so. ${targetBot.name} seemed normal to me.`;
+        }
+      }
+    }
+  }
+  
+  // Defensive questions
+  if (qLower.includes('sus') || qLower.includes('weird')) {
+    if (botIsImpostor && Math.random() < 0.3) {
+      return `Everyone's being sus! Don't put it all on me.`;
+    }
+    return `Nothing weird about me. I'm just trying to survive like everyone else.`;
+  }
+  
+  // Questions about their location or alibi being checked
+  if (qLower.includes('verify') || qLower.includes('confirm') || qLower.includes('proof')) {
+    if (botIsImpostor && Math.random() < 0.4) {
+      return `I don't have proof, nobody has proof. We're just talking here.`;
+    }
+    return `I was just there, and nobody was around to verify. That's not my fault.`;
+  }
+  
+  // Generic conversation/building trust
+  if (qLower.includes('trust') || qLower.includes('honest') || qLower.includes('believe')) {
+    if (botIsImpostor && Math.random() < 0.5) {
+      return `You can trust me, I'm being totally honest with you. I swear.`;
+    }
+    return `I'm being honest as much as I can be. We should all work together here.`;
+  }
+  
+  // Questions about tasks/actions
+  if (qLower.includes('task') || qLower.includes('doing')) {
+    if (botIsImpostor && Math.random() < 0.4) {
+      return `Yeah, I was doing tasks like everyone else. Nothing special.`;
+    }
+    return `I was working on my assigned tasks. Makes sense to stay busy, right?`;
+  }
+  
+  // Timeline reconstruction questions
+  if (qLower.includes('timeline') || qLower.includes('happened') || qLower.includes('what')) {
+    if (botIsImpostor && Math.random() < 0.35) {
+      return `As far as I know, someone died. That's all we know for sure.`;
+    }
+    return `I think the sequence was: we were all scattered, then someone screamed, and we found a body.`;
+  }
+  
+  // Plea of innocence
+  if (qLower.includes('innocent') || qLower.includes('guilty')) {
+    if (botIsImpostor && Math.random() < 0.5) {
+      return `I'm innocent! Why are you targeting me specifically?`;
+    }
+    return `I'm 100% innocent. I'd never hurt anyone.`;
+  }
+  
+  // Challenge/call-out questions
+  if (qLower.includes('challenge') || qLower.includes('confront')) {
+    if (botIsImpostor && Math.random() < 0.4) {
+      return `You're being really aggressive right now. Maybe YOU'RE the impostor trying to deflect!`;
+    }
+    return `I don't appreciate the accusation, but I understand the suspicion.`;
+  }
+  
+  // Fallback: generate contextual response
+  const contexts = [
+    `Look, I'm just trying to get through this. You can believe me or not.`,
+    `I've told you what I know. The rest is up to you to figure out.`,
+    `This is stressful. I'm not hiding anything, I promise.`,
+    `I was minding my own business. Can't help you much more than that.`,
+    `Maybe we're looking at this wrong. We should focus on who's acting shifty.`,
+    `I'm sticking to my story. That's all I can do.`,
+  ];
+  
+  return contexts[Math.floor(Math.random() * contexts.length)];
+}
+
+function sendChat() {
+  const input = document.getElementById('chat-input');
+  const msg = input.value.trim();
+  if (!msg) return;
+  input.value = '';
+  
+  // You ask the question
+  chatMessages.push({ sender: 'You', text: `"${msg}"`, color: 'text-yellow-400' });
+  renderChat();
+  
+  // Bots respond after a delay
+  setTimeout(() => {
+    const alive = players.filter(p => p.alive && p.idx !== PLAYER_IDX);
+    
+    alive.forEach(bot => {
+      setTimeout(() => {
+        const response = getBotResponse(bot, msg);
+        chatMessages.push({ sender: bot.name, text: response, color: `text-${['red','blue','green','yellow','orange','purple','cyan','pink','lime','yellow'][bot.idx]}-300` });
+        renderChat();
+      }, 500 + Math.random() * 1000);
+    });
+  }, 300);
+}
+
+function renderChat() {
+  const chatBox = document.getElementById('chat-box');
+  chatBox.innerHTML = chatMessages.map(msg => `
+    <div class="${msg.color} text-xs">
+      <span class="font-bold">${msg.sender}:</span> ${msg.text}
+    </div>
+  `).join('');
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+function checkWin() {
+  const alive = players.filter(p => p.alive);
+  const playerAlive = players[PLAYER_IDX].alive;
+
+  if (isImpostor) {
+    if (!playerAlive) { endGame(false, 'You were caught and ejected!'); return true; }
+    if (alive.length <= 2) { endGame(true, 'You eliminated enough crewmates!'); return true; }
+  } else {
+    // crewmate wins if all "threats" gone (simplified: if enough rounds pass or few alive)
+    if (alive.length <= 3 && playerAlive) { endGame(true, 'The impostor was caught!'); return true; }
+    if (!playerAlive) { endGame(false, 'You were eliminated by the Impostor.'); return true; }
+    if (alive.length <= 2) { endGame(false, 'The Impostor won.'); return true; }
+  }
+  return false;
+}
+
+function endGame(won, msg) {
+  hide('game-screen');
+  show('end-screen');
+  document.getElementById('end-icon').textContent = won ? '🏆' : '💀';
+  document.getElementById('end-title').textContent = won ? 'VICTORY!' : 'DEFEAT';
+  document.getElementById('end-title').className = `text-3xl ${won ? 'text-green-400' : 'text-red-400'}`;
+  document.getElementById('end-msg').textContent = msg;
+}
+
+function log(msg) {
+  const el = document.getElementById('log');
+  const div = document.createElement('div');
+  div.textContent = msg;
+  div.className = 'slide-in';
+  el.prepend(div);
+}
+
+function show(id) { document.getElementById(id).classList.remove('hidden'); }
+function hide(id) { document.getElementById(id).classList.add('hidden'); }
+
+document.getElementById('start-btn').addEventListener('click', initGame);
+document.getElementById('restart-btn').addEventListener('click', initGame);
+document.getElementById('send-chat').addEventListener('click', sendChat);
+document.getElementById('chat-input').addEventListener('keypress', (e) => {
+  if (e.key === 'Enter') sendChat();
+});
+
+lucide.createIcons();
+</script>
+ <script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'9fe6d285455d584b',t:'MTc3OTIzMjcyMi4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
